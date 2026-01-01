@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="th">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>แผนที่จุดเลือกตั้ง กทม.</title>
+
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;700&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            font-family: 'Sarabun', sans-serif;
+        }
+
+        #map {
+            height: 100vh;
+            width: 100%;
+            z-index: 0;
+        }
+
+        .sidebar {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            width: 350px;
+            max-height: 90vh;
+            background: white;
+            z-index: 1000;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .sidebar-header {
+            padding: 15px;
+            background-color: #1e3a8a;
+            /* Blue-900 */
+            color: white;
+            border-top-left-radius: 8px;
+            border-top-right-radius: 8px;
+        }
+
+        .location-list {
+            padding: 0;
+            list-style: none;
+            margin: 0;
+        }
+
+        .location-item {
+            padding: 12px 15px;
+            border-bottom: 1px solid #e5e7eb;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+
+        .location-item:hover {
+            background-color: #f3f4f6;
+        }
+
+        .location-item.active {
+            background-color: #eff6ff;
+            border-left: 4px solid #3b82f6;
+        }
+
+        .badge {
+            font-size: 0.75rem;
+            padding: 2px 8px;
+            border-radius: 9999px;
+            background-color: #dbeafe;
+            color: #1e40af;
+            font-weight: 600;
+            margin-bottom: 4px;
+            display: inline-block;
+        }
+
+        /* Loading Overlay */
+        #loading {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255, 255, 255, 0.9);
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 0 10px rgba(0, 0, 0, 0.2);
+            z-index: 2000;
+            text-align: center;
+            display: none;
+        }
+
+        /* Mobile responsive */
+        @media (max-width: 640px) {
+            .sidebar {
+                width: 90%;
+                max-height: 40vh;
+                top: auto;
+                bottom: 20px;
+                left: 5%;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- Loading Indicator -->
+    <div id="loading">
+        <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-2"></div>
+        <p>กำลังค้นหาพิกัดและปักหมุด...</p>
+        <p class="text-xs text-gray-500 mt-1">(อาจใช้เวลาสักครู่)</p>
+    </div>
+
+    <!-- Sidebar List -->
+    <div class="sidebar">
+        <div class="sidebar-header">
+            <h1 class="text-xl font-bold">จุดเลือกตั้ง กทม.</h1>
+            <p class="text-sm opacity-80">รวมสถานที่เลือกตั้งกลาง</p>
+            <div class="mt-2 text-xs flex justify-between items-center">
+                <span id="found-count">0 เจอแล้ว</span>
+                <button onclick="toggleSidebar()" class="underline sm:hidden">ซ่อน</button>
+            </div>
+        </div>
+        <ul class="location-list" id="locationList">
+            <!-- List items will be injected here -->
+        </ul>
+    </div>
+
+    <!-- Map Container -->
+    <div id="map"></div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <script>
+        // --- 1. Data Preparation ---
+        // Cleaned list of locations based on user input. 
+        // queryName is optimized for geocoding search (removing "Tent", "Parking lot", etc.)
+        const rawData = [
+            { district: "เขตเลือกตั้งที่ 1", place: "ลานจอดรถสำนักงานเขตพระนคร", queryName: "สำนักงานเขตพระนคร", area: "พระนคร" },
+            { district: "เขตเลือกตั้งที่ 1", place: "สำนักงานเขตป้อมปราบศัตรูพ่าย", queryName: "สำนักงานเขตป้อมปราบศัตรูพ่าย", area: "ป้อมปราบศัตรูพ่าย" },
+            { district: "เขตเลือกตั้งที่ 1", place: "สำนักงานเขตสัมพันธวงศ์", queryName: "สำนักงานเขตสัมพันธวงศ์", area: "สัมพันธวงศ์" },
+            { district: "เขตเลือกตั้งที่ 1", place: "วชิราวุธวิทยาลัย", queryName: "วชิราวุธวิทยาลัย", area: "ดุสิต" },
+            { district: "เขตเลือกตั้งที่ 1", place: "สโมสรสมาคมใหหนำแห่งประเทศไทย", queryName: "สมาคมใหหนำแห่งประเทศไทย", area: "บางรัก" },
+
+            { district: "เขตเลือกตั้งที่ 2", place: "สมาคมแต้จิ๋วแห่งประเทศไทย", queryName: "สมาคมแต้จิ๋วแห่งประเทศไทย", area: "สาทร" },
+            { district: "เขตเลือกตั้งที่ 2", place: "อาคารนิมิตบุตร", queryName: "อาคารนิมิตบุตร", area: "ปทุมวัน" },
+            { district: "เขตเลือกตั้งที่ 2", place: "สำนักงานเขตราชเทวี", queryName: "สำนักงานเขตราชเทวี", area: "ราชเทวี" },
+
+            { district: "เขตเลือกตั้งที่ 3", place: "โลตัสพระราม 3", queryName: "โลตัส พระราม 3", area: "ยานนาวา" },
+            { district: "เขตเลือกตั้งที่ 3", place: "สำนักงานเขตบางคอแหลม", queryName: "สำนักงานเขตบางคอแหลม", area: "บางคอแหลม" },
+
+            { district: "เขตเลือกตั้งที่ 4", place: "โรงแรมแอมบาสซาเดอร์ กรุงเทพฯ", queryName: "โรงแรมแอมบาสซาเดอร์ สุขุมวิท 11", area: "วัฒนา" },
+            { district: "เขตเลือกตั้งที่ 4", place: "สำนักงานเขตคลองเตย", queryName: "สำนักงานเขตคลองเตย", area: "คลองเตย" },
+
+            { district: "เขตเลือกตั้งที่ 5", place: "สำนักงานเขตห้วยขวาง", queryName: "สำนักงานเขตห้วยขวาง", area: "ห้วยขวาง" },
+
+            { district: "เขตเลือกตั้งที่ 6", place: "สำนักงานเขตพญาไท", queryName: "สำนักงานเขตพญาไท", area: "พญาไท" },
+            { district: "เขตเลือกตั้งที่ 6", place: "ศูนย์เยาวชนกรุงเทพมหานคร (ไทย-ญี่ปุ่น)", queryName: "ศูนย์เยาวชนกรุงเทพมหานคร (ไทย-ญี่ปุ่น)", area: "ดินแดง" },
+
+            { district: "เขตเลือกตั้งที่ 7", place: "สำนักงานเขตบางซื่อ", queryName: "สำนักงานเขตบางซื่อ", area: "บางซื่อ" },
+            { district: "เขตเลือกตั้งที่ 8", place: "สำนักงานเขตหลักสี่", queryName: "สำนักงานเขตหลักสี่", area: "หลักสี่" },
+            { district: "เขตเลือกตั้งที่ 9", place: "มหาวิทยาลัยราชภัฏจันทรเกษม", queryName: "มหาวิทยาลัยราชภัฏจันทรเกษม", area: "จตุจักร" },
+            { district: "เขตเลือกตั้งที่ 10", place: "สำนักงานเขตดอนเมือง", queryName: "สำนักงานเขตดอนเมือง", area: "ดอนเมือง" },
+            { district: "เขตเลือกตั้งที่ 11", place: "วัดหนองใหญ่", queryName: "วัดหนองใหญ่ สายไหม", area: "สายไหม" },
+            { district: "เขตเลือกตั้งที่ 12", place: "วัดศิริพงษ์ธรรมนิมิต", queryName: "วัดศิริพงษ์ธรรมนิมิต", area: "บางเขน" },
+            { district: "เขตเลือกตั้งที่ 13", place: "โรงเรียนสตรีวิทยา 2", queryName: "โรงเรียนสตรีวิทยา 2", area: "ลาดพร้าว" },
+
+            { district: "เขตเลือกตั้งที่ 14", place: "อิมพีเรียลเวิล์ด ลาดพร้าว", queryName: "บิ๊กซี ลาดพร้าว", area: "วังทองหลาง" }, // Imperial World is now mostly Big C
+            { district: "เขตเลือกตั้งที่ 14", place: "ตะวันนา 2", queryName: "ตะวันนา บางกะปิ", area: "บางกะปิ" },
+
+            { district: "เขตเลือกตั้งที่ 15", place: "สำนักงานเขตคันนายาว", queryName: "สำนักงานเขตคันนายาว", area: "คันนายาว" },
+            { district: "เขตเลือกตั้งที่ 15", place: "สำนักงานเขตบึงกุ่ม", queryName: "สำนักงานเขตบึงกุ่ม", area: "บึงกุ่ม" },
+
+            { district: "เขตเลือกตั้งที่ 16", place: "สำนักงานเขตคลองสามวา", queryName: "สำนักงานเขตคลองสามวา", area: "คลองสามวา" },
+            { district: "เขตเลือกตั้งที่ 17", place: "โรงเรียนวัดหนองจอก (ภักดีนรเศรษฐ)", queryName: "โรงเรียนวัดหนองจอก", area: "หนองจอก" },
+            { district: "เขตเลือกตั้งที่ 18", place: "วัดใหม่ลำนกแขวก", queryName: "วัดใหม่ลำนกแขวก", area: "มีนบุรี" },
+            { district: "เขตเลือกตั้งที่ 19", place: "สำนักงานเขตสะพานสูง", queryName: "สำนักงานเขตสะพานสูง", area: "สะพานสูง" },
+            { district: "เขตเลือกตั้งที่ 20", place: "สำนักงานเขตลาดกระบัง", queryName: "สำนักงานเขตลาดกระบัง", area: "ลาดกระบัง" },
+            { district: "เขตเลือกตั้งที่ 21", place: "มหาวิทยาลัยรามคำแหง 2", queryName: "มหาวิทยาลัยรามคำแหง 2", area: "ประเวศ" },
+            { district: "เขตเลือกตั้งที่ 22", place: "สำนักงานเขตสวนหลวง", queryName: "สำนักงานเขตสวนหลวง", area: "สวนหลวง" },
+            { district: "เขตเลือกตั้งที่ 23", place: "โรงเรียนพระโขนงพิทยาลัย", queryName: "โรงเรียนพระโขนงพิทยาลัย", area: "บางนา" },
+
+            { district: "เขตเลือกตั้งที่ 24", place: "สวนป่าเฉลิมพระเกียรติใต้สะพานตากสิน", queryName: "สวนป่าเฉลิมพระเกียรติใต้สะพานสมเด็จพระเจ้าตากสินมหาราช", area: "คลองสาน" },
+
+            { district: "เขตเลือกตั้งที่ 25", place: "สำนักงานเขตราษฎร์บูรณะ", queryName: "สำนักงานเขตราษฎร์บูรณะ", area: "ราษฎร์บูรณะ" },
+            { district: "เขตเลือกตั้งที่ 25", place: "ศูนย์กีฬาเฉลิมพระเกียรติ (บางมด)", queryName: "ศูนย์กีฬาเฉลิมพระเกียรติ (บางมด)", area: "ทุ่งครุ" },
+
+            { district: "เขตเลือกตั้งที่ 26", place: "สำนักงานเขตจอมทอง", queryName: "สำนักงานเขตจอมทอง", area: "จอมทอง" },
+            { district: "เขตเลือกตั้งที่ 27", place: "เซ็นทรัลพลาซา พระราม 2", queryName: "เซ็นทรัล พระราม 2", area: "บางขุนเทียน" },
+            { district: "เขตเลือกตั้งที่ 28", place: "วิทยาลัยเทคนิคราชสิทธาราม", queryName: "วิทยาลัยเทคนิคราชสิทธาราม", area: "บางบอน" },
+            { district: "เขตเลือกตั้งที่ 29", place: "สำนักงานเขตหนองแขม", queryName: "สำนักงานเขตหนองแขม", area: "หนองแขม" },
+
+            { district: "เขตเลือกตั้งที่ 30", place: "สำนักงานเขตภาษีเจริญ", queryName: "สำนักงานเขตภาษีเจริญ", area: "ภาษีเจริญ" },
+            { district: "เขตเลือกตั้งที่ 30", place: "สำนักงานเขตบางแค", queryName: "สำนักงานเขตบางแค", area: "บางแค" },
+
+            { district: "เขตเลือกตั้งที่ 31", place: "สำนักงานเขตทวีวัฒนา", queryName: "สำนักงานเขตทวีวัฒนา", area: "ทวีวัฒนา" },
+            { district: "เขตเลือกตั้งที่ 31", place: "สำนักงานเขตตลิ่งชัน", queryName: "สำนักงานเขตตลิ่งชัน", area: "ตลิ่งชัน" },
+
+            { district: "เขตเลือกตั้งที่ 32", place: "วิทยาลัยเทคโนโลยีสยาม", queryName: "วิทยาลัยเทคโนโลยีสยาม", area: "บางกอกใหญ่" },
+            { district: "เขตเลือกตั้งที่ 32", place: "วัดเวฬุราชิณ", queryName: "วัดเวฬุราชิณ", area: "ธนบุรี" },
+
+            { district: "เขตเลือกตั้งที่ 33", place: "สำนักงานเขตบางกอกน้อย", queryName: "สำนักงานเขตบางกอกน้อย", area: "บางกอกน้อย" },
+            { district: "เขตเลือกตั้งที่ 33", place: "ใต้สะพานพระราม 8 (ฝั่งธนบุรี)", queryName: "สวนหลวงพระราม 8", area: "บางพลัด" }
+        ];
+
+        // --- 2. Initialize Map ---
+        const map = L.map('map').setView([13.7563, 100.5018], 11); // Center on Bangkok
+
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        }).addTo(map);
+
+        // Icon definition
+        const pinIcon = L.icon({
+            iconUrl: 'https://unpkg.com/leaflet-color-markers@1.0.2/img/marker-icon-2x-red.png',
+            shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+            iconSize: [25, 41],
+            iconAnchor: [12, 41],
+            popupAnchor: [1, -34],
+            shadowSize: [41, 41]
+        });
+
+        // --- 3. App Logic ---
+        const locationListEl = document.getElementById('locationList');
+        const loadingEl = document.getElementById('loading');
+        const foundCountEl = document.getElementById('found-count');
+
+        let foundCount = 0;
+        const markers = {}; // Store markers by index
+
+        // Pre-defined fallback coordinates for tricky locations (to speed up or fix errors)
+        const fallbacks = {
+            "สำนักงานเขตพระนคร": [13.7643, 100.5027],
+            "อาคารนิมิตบุตร": [13.7461, 100.5298],
+            "สำนักงานเขตจอมทอง": [13.6775, 100.4497],
+            "วชิราวุธวิทยาลัย": [13.7725, 100.5158], // Added for error fix
+            "สมาคมใหหนำแห่งประเทศไทย": [13.7314, 100.5186],
+            "สมาคมแต้จิ๋วแห่งประเทศไทย": [13.7125, 100.5283],
+            "วัดใหม่ลำนกแขวก": [13.8055, 100.7712],
+            "สวนป่าเฉลิมพระเกียรติใต้สะพานสมเด็จพระเจ้าตากสินมหาราช": [13.7188, 100.5133],
+            "ตะวันนา บางกะปิ": [13.7658, 100.6425],
+            "โลตัส พระราม 3": [13.6963, 100.5407],
+            "สวนหลวงพระราม 8": [13.7695, 100.4984]
+        };
+
+        // Function to create list item
+        function createListItem(item, index) {
+            const li = document.createElement('li');
+            li.className = 'location-item';
+            li.id = `loc-${index}`;
+            li.innerHTML = `
+                <span class="badge">${item.district}</span>
+                <div class="font-medium text-gray-800">${item.place}</div>
+                <div class="text-sm text-gray-500">${item.area}</div>
+                <div class="text-xs text-orange-500 mt-1 hidden" id="status-${index}">กำลังค้นหา...</div>
+            `;
+            li.onclick = () => {
+                if (markers[index]) {
+                    map.flyTo(markers[index].getLatLng(), 15);
+                    markers[index].openPopup();
+
+                    // Highlight list item
+                    document.querySelectorAll('.location-item').forEach(el => el.classList.remove('active'));
+                    li.classList.add('active');
+                } else {
+                    alert("กำลังโหลดพิกัด หรือไม่พบตำแหน่งนี้");
+                }
+            };
+            locationListEl.appendChild(li);
+        }
+
+        // Initialize List
+        rawData.forEach((item, index) => createListItem(item, index));
+
+        // --- 4. Geocoding Service (Sequential to avoid rate limiting) ---
+        // OpenStreetMap Nominatim has a rate limit of 1 request per second.
+
+        async function fetchCoordinate(item, index) {
+            const statusEl = document.getElementById(`status-${index}`);
+            if (statusEl) statusEl.classList.remove('hidden');
+
+            try {
+                let lat, lon;
+
+                // Check fallback first
+                if (fallbacks[item.queryName]) {
+                    [lat, lon] = fallbacks[item.queryName];
+                } else {
+                    // Fetch from API
+                    const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(item.queryName + " Bangkok Thailand")}&limit=1`);
+                    const data = await response.json();
+
+                    if (data && data.length > 0) {
+                        lat = data[0].lat;
+                        lon = data[0].lon;
+                    } else {
+                        throw new Error("Not found");
+                    }
+                }
+
+                // Add Marker
+                const marker = L.marker([lat, lon], { icon: pinIcon }).addTo(map);
+                marker.bindPopup(`
+                    <div class="text-center">
+                        <b class="text-blue-800">${item.district}</b><br>
+                        ${item.place}<br>
+                        <span class="text-xs text-gray-500">(${item.area})</span>
+                    </div>
+                `);
+
+                markers[index] = marker;
+
+                if (statusEl) {
+                    statusEl.classList.remove('text-orange-500');
+                    statusEl.classList.add('text-green-600');
+                    statusEl.innerText = "✓ ปักหมุดแล้ว";
+                }
+
+                foundCount++;
+                foundCountEl.innerText = `${foundCount}/${rawData.length} จุด`;
+
+            } catch (error) {
+                console.error(`Error finding ${item.queryName}:`, error);
+                if (statusEl) {
+                    statusEl.classList.remove('text-orange-500');
+                    statusEl.classList.add('text-red-500');
+                    statusEl.innerText = "❌ ไม่พบพิกัด";
+                }
+            }
+        }
+
+        // Run Geocoding Queue
+        async function processQueue() {
+            loadingEl.style.display = 'block';
+
+            for (let i = 0; i < rawData.length; i++) {
+                await fetchCoordinate(rawData[i], i);
+                // Delay 1.2 seconds to respect OSM Nominatim rate limits (IMPORTANT)
+                await new Promise(r => setTimeout(r, 1200));
+            }
+
+            loadingEl.style.display = 'none';
+        }
+
+        // Start
+        processQueue();
+
+        function toggleSidebar() {
+            const sidebar = document.querySelector('.sidebar');
+            if (sidebar.style.display === 'none') {
+                sidebar.style.display = 'flex';
+            } else {
+                sidebar.style.display = 'none';
+            }
+        }
+
+    </script>
+</body>
+
+</html>
